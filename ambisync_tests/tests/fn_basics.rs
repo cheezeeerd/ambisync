@@ -219,6 +219,46 @@ async fn async_await_resolves_the_marker() {
     assert_eq!(async_await_marker().await, 2);
 }
 
+#[ambisync(sync(fns("async_{}")), async(feature = "async"))]
+async fn async_conditional_markers() -> Vec<u8> {
+    let mut values = vec![0];
+    #[cfg(feature = "sync")]
+    ambisync::alt!(sync => values.push(1), async => values.push(2));
+    #[cfg(not(feature = "sync"))]
+    ambisync::sync_only! {
+        let n = 3;
+        values.push(n);
+        values.push(n + 1);
+    }
+    #[cfg_attr(feature = "sync", cfg(any()))]
+    ambisync::async_only! {
+        values.push(5);
+        values.push(6);
+    }
+    values
+}
+
+#[test]
+fn sync_marker_statements_keep_cfg() {
+    let expected: &[u8] = if cfg!(feature = "sync") {
+        &[0, 1]
+    } else {
+        &[0, 3, 4]
+    };
+    assert_eq!(conditional_markers(), expected);
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn async_marker_statements_keep_cfg() {
+    let expected: &[u8] = if cfg!(feature = "sync") {
+        &[0, 2]
+    } else {
+        &[0, 5, 6]
+    };
+    assert_eq!(async_conditional_markers().await, expected);
+}
+
 // Best-effort rewriting inside macro token streams: `.await` stripped, type idents substituted, and call names renamed for the sync variant; the async variant keeps macro bodies verbatim.
 #[ambisync(
     async(feature = "async"),

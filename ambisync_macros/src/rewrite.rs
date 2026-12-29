@@ -347,17 +347,18 @@ impl VisitMut for Rewriter<'_> {
             let is_tail = index + 1 == count;
             let marker = match &stmt {
                 Stmt::Macro(sm) => {
-                    marker_kind(&sm.mac.path).map(|k| (k, sm.mac.clone(), sm.semi_token))
+                    marker_kind(&sm.mac.path).map(|k| (k, &sm.mac, sm.semi_token, &sm.attrs))
                 }
                 Stmt::Expr(Expr::Macro(em), semi) => {
-                    marker_kind(&em.mac.path).map(|k| (k, em.mac.clone(), *semi))
+                    marker_kind(&em.mac.path).map(|k| (k, &em.mac, *semi, &em.attrs))
                 }
                 _ => None,
             };
-            if let Some((kind, mac, semi)) = marker {
+            if let Some((kind, mac, semi, attrs)) = marker {
+                let start = out.len();
                 match kind {
                     MarkerKind::Alt => {
-                        if let Some(mut expr) = self.resolve_alt(&mac) {
+                        if let Some(mut expr) = self.resolve_alt(mac) {
                             self.visit_expr_mut(&mut expr);
                             out.push(Stmt::Expr(expr, semi));
                         }
@@ -379,6 +380,16 @@ impl VisitMut for Rewriter<'_> {
                         }
                     }
                 }
+                // Splice the statements into the enclosing scope so bindings stay visible.
+                // A cfg on the marker must apply to every statement it emitted.
+                if !attrs.is_empty() {
+                    let stmts = out.drain(start..).map(|s| quote::quote!(#(#attrs)* #s));
+                    let expanded = quote::quote!({ #(#stmts)* });
+                    match syn::parse2::<Block>(expanded) {
+                        Ok(block) => out.extend(block.stmts),
+                        Err(err) => self.record_error(err),
+                    }
+                }
                 continue;
             }
             self.visit_stmt_mut(&mut stmt);
@@ -392,17 +403,7 @@ impl VisitMut for Rewriter<'_> {
             // Unwrap before resolving markers: the base of an await can itself be an alt!.
             while let Expr::Await(awaited) = expr {
                 let base = std::mem::replace(&mut *awaited.base, Expr::PLACEHOLDER);
-                *expr = if awaited.attrs.is_empty() {
-                    base
-                } else {
-                    // A statement's #[cfg] belongs to the await. Keep it on the replacement
-                    // without adding parentheses or changing the scope of the expression.
-                    Expr::Group(syn::ExprGroup {
-                        attrs: std::mem::take(&mut awaited.attrs),
-                        group_token: syn::token::Group(awaited.await_token.span),
-                        expr: Box::new(base),
-                    })
-                };
+                *expr = with_attrs(std::mem::take(&mut awaited.attrs), base);
             }
         }
 
@@ -412,7 +413,7 @@ impl VisitMut for Rewriter<'_> {
                 match kind {
                     MarkerKind::Alt => {
                         if let Some(chosen) = self.resolve_alt(&em.mac) {
-                            *expr = chosen;
+                            *expr = with_attrs(std::mem::take(&mut em.attrs), chosen);
                             self.visit_expr_mut(expr);
                         }
                     }
@@ -421,7 +422,7 @@ impl VisitMut for Rewriter<'_> {
                             match em.mac.parse_body_with(Block::parse_within) {
                                 Ok(stmts) => {
                                     *expr = Expr::Block(ExprBlock {
-                                        attrs: Vec::new(),
+                                        attrs: std::mem::take(&mut em.attrs),
                                         label: None,
                                         block: Block {
                                             brace_token: Brace::default(),
@@ -433,7 +434,8 @@ impl VisitMut for Rewriter<'_> {
                                 Err(err) => self.record_error(err),
                             }
                         } else {
-                            *expr = unit_expr(em.mac.span());
+                            *expr =
+                                with_attrs(std::mem::take(&mut em.attrs), unit_expr(em.mac.span()));
                         }
                     }
                 }
@@ -566,6 +568,19 @@ fn take_variant_marker(attrs: &mut Vec<Attribute>) -> syn::Result<Option<Variant
         false
     });
     result.map(|()| found)
+}
+
+/// Preserve outer attributes such as #[cfg] on a replacement without adding parentheses
+/// or changing the scope of the expression.
+fn with_attrs(attrs: Vec<Attribute>, expr: Expr) -> Expr {
+    if attrs.is_empty() {
+        return expr;
+    }
+    Expr::Group(syn::ExprGroup {
+        attrs,
+        group_token: syn::token::Group(expr.span()),
+        expr: Box::new(expr),
+    })
 }
 
 fn unit_expr(span: Span) -> Expr {
