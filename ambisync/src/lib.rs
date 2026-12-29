@@ -83,6 +83,7 @@
 //! Calls are renamed with or without a turbofish (`helpers::async_parse::<u32>(...)`).
 //! A fn named as a value is renamed when its path is qualified (`.map(Self::async_convert)`); a bare identifier in value position is usually a local, so only exact `fns(...)` entries rename it.
 //! Exact entries always win over patterns; among patterns, the first match wins.
+//! For example, `types("Async{}", AsyncReader => BlockingReader)` maps `AsyncReader<AsyncItem>` to `BlockingReader<Item>`.
 //! An identity entry (`fns(async_probe => async_probe)`) therefore pins a name that a pattern would otherwise rewrite.
 //!
 //! The std async closure traits `AsyncFn`, `AsyncFnMut` and `AsyncFnOnce` map to `Fn`, `FnMut` and `FnOnce` without an entry, ahead of patterns, so `types("Async{} => Sync{}")` does not turn them into `SyncFnOnce`.

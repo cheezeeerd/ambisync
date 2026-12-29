@@ -217,17 +217,6 @@ impl SubstTable {
             .map(|(_, t)| t.clone())
     }
 
-    /// Pattern fallback for type position: rename the leading ident of a plain path type in place (`AsyncGroup<T>` → `Group<T>` under `types("Async{}")`).
-    /// Generic arguments are untouched; the caller keeps visiting them.
-    pub fn subst_type_pattern(&self, ty: &mut Type) -> bool {
-        match ty {
-            Type::Path(type_path) if type_path.qself.is_none() => {
-                self.pattern_rename_leading_segment(&mut type_path.path)
-            }
-            _ => false,
-        }
-    }
-
     /// Rename a path's leading segment through `type_patterns`, mirroring how exact single-ident entries match a path prefix.
     fn pattern_rename_leading_segment(&self, path: &mut Path) -> bool {
         if path.leading_colon.is_some() {
@@ -246,6 +235,12 @@ impl SubstTable {
     /// Prefix-substitute a path in place (`AsyncStore::new` → `Store::new`).
     /// In expression context, generic arguments on substituted segments get a turbofish (`Foo::<T>`) so the result parses as an expression.
     pub fn subst_path(&self, path: &mut Path, expr_ctx: bool) -> bool {
+        self.subst_path_prefix(path, expr_ctx).is_some()
+    }
+
+    /// Return the number of replacement segments to skip when visiting generic arguments.
+    /// Arguments carried over from the source still need rewriting.
+    pub fn subst_path_prefix(&self, path: &mut Path, expr_ctx: bool) -> Option<usize> {
         for (src, dst) in &self.paths {
             if path.leading_colon.is_some() != src.leading_colon.is_some()
                 || path.segments.len() < src.segments.len()
@@ -268,6 +263,7 @@ impl SubstTable {
             }
 
             // A bare source pattern such as `AsyncTrait => Trait` matches `AsyncTrait<T>` and carries its generic arguments to `Trait<T>`.
+            let mut skip = segments.len();
             if let (Some(src_last), Some(actual_last), Some(dst_last)) = (
                 src.segments.last(),
                 path.segments.iter().nth(src.segments.len() - 1),
@@ -275,6 +271,7 @@ impl SubstTable {
             ) {
                 if src_last.arguments.is_none() && dst_last.arguments.is_none() {
                     dst_last.arguments = actual_last.arguments.clone();
+                    skip -= 1;
                 }
             }
 
@@ -290,11 +287,11 @@ impl SubstTable {
             }
             path.leading_colon = dst.leading_colon;
             path.segments = segments;
-            return true;
+            return Some(skip);
         }
         // Pattern fallback: the rename is in place, so the segments' own argument
         // spellings (already valid for this position) are preserved as written.
-        self.pattern_rename_leading_segment(path)
+        self.pattern_rename_leading_segment(path).then_some(0)
     }
 
     /// Best-effort rewriting inside macro token streams for the sync expansion: single-ident type substitutions, and call renames recognized as `name ( ... )` or turbofish `name :: < ... > ( ... )`.

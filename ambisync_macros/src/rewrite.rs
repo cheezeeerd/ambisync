@@ -471,9 +471,21 @@ impl VisitMut for Rewriter<'_> {
             *ty = replacement;
             return;
         }
-        // The pattern rename is in place (leading ident only), so keep visiting:
-        // generic arguments may hold further substitutable types.
-        self.table.subst_type_pattern(ty);
+        // After whole-type matches, use the same exact prefixes and patterns as for
+        // trait bounds. Only arguments from the source need further substitution.
+        if let Type::Path(p) = ty {
+            if p.qself.is_none() {
+                let skip = self
+                    .table
+                    .subst_path_prefix(&mut p.path, false)
+                    .unwrap_or(0);
+                self.visit_attributes_mut(&mut p.attrs);
+                for segment in p.path.segments.iter_mut().skip(skip) {
+                    self.visit_path_segment_mut(segment);
+                }
+                return;
+            }
+        }
         visit_mut::visit_type_mut(self, ty);
     }
 

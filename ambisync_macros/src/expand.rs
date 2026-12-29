@@ -1735,6 +1735,43 @@ mod tests {
     }
 
     #[test]
+    fn exact_type_names_apply_to_generic_paths() {
+        let out = expand(
+            quote! {
+                sync(
+                    name = "read",
+                    types(
+                        "Async{}",
+                        AsyncReader => BlockingReader,
+                        AsyncReader<u8> => ByteReader,
+                        net::AsyncBuffer => local::Buffer,
+                        AsyncKey => Key<AsyncId>,
+                    ),
+                ),
+                async(feature = "async"),
+            },
+            quote! {
+                async fn async_read<T>(
+                    reader: AsyncReader<net::AsyncBuffer<AsyncItem<T>>>,
+                    bytes: AsyncReader<u8>,
+                    key: AsyncKey::Value,
+                ) -> AsyncReader<T> {
+                    todo!()
+                }
+            },
+        );
+        assert!(
+            out.contains("reader : BlockingReader < local :: Buffer < Item < T > > >"),
+            "{out}"
+        );
+        assert!(out.contains("bytes : ByteReader"), "{out}");
+        // Arguments written in the replacement are already in sync form.
+        assert!(out.contains("key : Key < AsyncId > :: Value"), "{out}");
+        assert!(out.contains("-> BlockingReader < T >"), "{out}");
+        assert!(out.contains("-> AsyncReader < T >"), "{out}");
+    }
+
+    #[test]
     fn signature_only_impl_members_are_rewritten() {
         // `pub async fn f(...);` members inside impls (syn: `ImplItem::Verbatim`, meaningful to
         // attribute macros like `inherent`) receive the same filtering, renaming, and rewriting
