@@ -172,6 +172,53 @@ async fn async_markers_resolve() {
     assert_eq!(async_which_variant().await, "async-only,async");
 }
 
+#[ambisync(sync(fns("async_{}")), async(feature = "async"))]
+async fn async_append(values: &mut Vec<u8>, value: u8) {
+    values.push(value);
+}
+
+#[ambisync(sync(fns("async_{}")), async(feature = "async"))]
+async fn async_conditional_writes() -> Vec<u8> {
+    let mut values = Vec::new();
+    #[cfg(feature = "sync")]
+    async_append(&mut values, 1).await;
+    #[cfg(not(feature = "sync"))]
+    async_append(&mut values, 2).await;
+    values
+}
+
+#[test]
+fn sync_await_preserves_cfg() {
+    assert_eq!(
+        conditional_writes(),
+        [if cfg!(feature = "sync") { 1 } else { 2 }]
+    );
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn async_await_preserves_cfg() {
+    assert_eq!(async_conditional_writes().await, conditional_writes());
+}
+
+#[ambisync(sync(fns("async_{}")), async(feature = "async"))]
+async fn async_await_marker() -> u32 {
+    ambisync::alt!(sync => make_store(), async => async_make_store())
+        .await
+        .value
+}
+
+#[test]
+fn sync_await_resolves_the_marker() {
+    assert_eq!(await_marker(), 1);
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn async_await_resolves_the_marker() {
+    assert_eq!(async_await_marker().await, 2);
+}
+
 // Best-effort rewriting inside macro token streams: `.await` stripped, type idents substituted, and call names renamed for the sync variant; the async variant keeps macro bodies verbatim.
 #[ambisync(
     async(feature = "async"),

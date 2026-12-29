@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased](https://github.com/LDeakin/ambisync/compare/v0.1.3...HEAD)
 
+### Fixed
+- Keep attributes such as `#[cfg]` on awaited calls and resolve directly awaited `alt!` expressions in the sync variant
+
 ## [0.1.3](https://github.com/LDeakin/ambisync/releases/tag/v0.1.3) - 2026-12-18
 
 ### Changed

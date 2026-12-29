@@ -388,6 +388,24 @@ impl VisitMut for Rewriter<'_> {
     }
 
     fn visit_expr_mut(&mut self, expr: &mut Expr) {
+        if self.is_sync() {
+            // Unwrap before resolving markers: the base of an await can itself be an alt!.
+            while let Expr::Await(awaited) = expr {
+                let base = std::mem::replace(&mut *awaited.base, Expr::PLACEHOLDER);
+                *expr = if awaited.attrs.is_empty() {
+                    base
+                } else {
+                    // A statement's #[cfg] belongs to the await. Keep it on the replacement
+                    // without adding parentheses or changing the scope of the expression.
+                    Expr::Group(syn::ExprGroup {
+                        attrs: std::mem::take(&mut awaited.attrs),
+                        group_token: syn::token::Group(awaited.await_token.span),
+                        expr: Box::new(base),
+                    })
+                };
+            }
+        }
+
         // Resolve markers in expression position.
         if let Expr::Macro(em) = expr {
             if let Some(kind) = marker_kind(&em.mac.path) {
@@ -424,12 +442,6 @@ impl VisitMut for Rewriter<'_> {
         }
 
         if self.is_sync() {
-            // Unwrap `.await` (repeatedly, for directly nested awaits).
-            while let Expr::Await(awaited) = expr {
-                let base = (*awaited.base).clone();
-                *expr = base;
-            }
-
             // An immediately-awaited async block is not equivalent to a plain block when it contains `return` or uses `move`.
             // A called closure preserves both the async block's control-flow boundary and its capture mode while making the result synchronous.
             if let Expr::Async(async_expr) = expr {
